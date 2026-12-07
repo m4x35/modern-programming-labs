@@ -1,88 +1,146 @@
-﻿using DeliveryService.Domain;
+﻿using System.Globalization;
+using DeliveryService.Domain;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+Console.InputEncoding = System.Text.Encoding.UTF8;
 
 Console.WriteLine("Modern Programming Course");
 Console.WriteLine("Student: Кулик Максим | Group: 401-ТК | Variant: 5 | .NET: 10");
 Console.WriteLine(new string('=', 70));
 
-// 1. Action<string> logger — делегат логування з часовою міткою
-Action<string> logger = message =>
-    Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
-
-// 2. Func<DeliveryOrder, decimal> — гнучкі стратегії розрахунку вартості доставки через лямбди
-Func<DeliveryOrder, decimal> standardPricing = order =>
-    50m + (decimal)order.GetTotalWeight() * 10m;
-
-Func<DeliveryOrder, decimal> expressHeavyPricing = order =>
-{
-    decimal baseCost = 100m + (decimal)order.GetTotalWeight() * 20m;
-    return order.IsHeavy() ? baseCost + 75m : baseCost; // надбавка за великогабаритний вантаж > 20 кг
-};
-
-Func<DeliveryOrder, decimal> vipDiscountPricing = order =>
-    standardPricing(order) * 0.85m; // знижка 15%
-
-// 3. Predicate<DeliveryOrder> — перевірка, чи вага замовлення > 20 кг
-Predicate<DeliveryOrder> isHeavyPredicate = order =>
-    order.GetTotalWeight() > 20.0;
-
-// Підготовка даних
-var customer1 = new Customer(1, "Кулик Максим", "+380663915108");
-var customer2 = new Customer(2, "Тарас Озьорний", "+380502223344");
+var customer = new Customer(1, "Кулик Максим", "+380663915108");
+var address = new DeliveryAddress("Полтава", "Соборності", "15", "42");
 var courier = new Courier(1, "Владислав Бублій", "+380998788767");
 
-var order1 = new DeliveryOrder(
-    101,
-    customer1,
-    new DeliveryAddress("Полтава", "Соборності", "15", "42"),
-    new StandardDelivery());
-order1.AddParcel(new Parcel(1, "Ноутбук", 2.5));
-order1.AddParcel(new Parcel(2, "Монітор 27\"", 6.0));
+var order = new DeliveryOrder(201, customer, address, new StandardDelivery());
 
-var order2 = new DeliveryOrder(
-    102,
-    customer2,
-    new DeliveryAddress("Кременчук", "Небесної Сотні", "21", null),
-    new ExpressDelivery());
-order2.AddParcel(new Parcel(3, "Інверторний генератор", 23.5));
-order2.AddParcel(new Parcel(4, "Набір кабелів", 1.5));
-
-// Демонстрація Func<DeliveryOrder, decimal>
-Console.WriteLine("--- 1. Розрахунок вартості доставки через Func<DeliveryOrder, decimal> ---");
-Console.WriteLine($"Замовлення #{order1.Id} ({order1.GetTotalWeight():F1} кг):");
-Console.WriteLine($"   - Стандартний тариф: {standardPricing(order1):F2} грн");
-Console.WriteLine($"   - Тариф зі знижкою 15%: {vipDiscountPricing(order1):F2} грн");
-Console.WriteLine($"Замовлення #{order2.Id} ({order2.GetTotalWeight():F1} кг):");
-Console.WriteLine($"   - Експрес + надбавка за вагу: {expressHeavyPricing(order2):F2} грн");
-Console.WriteLine();
-
-// Демонстрація Predicate<DeliveryOrder>
-Console.WriteLine("--- 2. Перевірка ваги через Predicate<DeliveryOrder> (TotalWeight > 20) ---");
-Console.WriteLine($"   - Замовлення #{order1.Id} важке? {isHeavyPredicate(order1)}");
-Console.WriteLine($"   - Замовлення #{order2.Id} важке? {isHeavyPredicate(order2)}");
-Console.WriteLine();
-
-// 4. Демонстрація Events (Publisher + 2 Subscribers) та Action<string> у 3 доменних операціях
-Console.WriteLine("--- 3. Життєвий цикл доставки, Action logger та подія DeliveryCompleted ---");
+// Відстежуємо, чи спрацювала подія DeliveryCompleted
+int deliveryCompletedEventCount = 0;
 var deliveryManager = new DeliveryServiceManager();
-var smsSubscriber = new CustomerNotificationService();
-var auditSubscriber = new LoggingService();
+deliveryManager.DeliveryCompleted += (_, _) => deliveryCompletedEventCount++;
+Action<string> logger = msg => Console.WriteLine($"   [LOG {DateTime.Now:HH:mm:ss}] {msg}");
 
-// Підписка двох обробників на одну подію
-deliveryManager.DeliveryCompleted += smsSubscriber.Handle;
-deliveryManager.DeliveryCompleted += auditSubscriber.Handle;
+// --- 1. Введення даних з консолі через TryParse та коректна операція ---
+Console.WriteLine("--- 1. Введення ваги посилки через double.TryParse (коректна операція) ---");
+Console.Write("Введіть вагу першої посилки в кг (наприклад, 4.5 або натисніть Enter для 4.5): ");
+string? weightInput = Console.ReadLine();
 
-// Три доменні операції з використанням Action<string> logger
-deliveryManager.AssignCourier(order2, courier, logger);
-deliveryManager.StartDelivery(order2, logger);
-deliveryManager.CompleteDelivery(order2, logger);
+double parsedWeight;
+if (string.IsNullOrWhiteSpace(weightInput))
+{
+    parsedWeight = 4.5;
+    Console.WriteLine("Використано значення за замовчуванням: 4.5 кг");
+}
+else if (!double.TryParse(weightInput.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out parsedWeight))
+{
+    Console.WriteLine("Error: Invalid number format entered. Defaulting to 4.5 kg.");
+    parsedWeight = 4.5;
+}
+
+try
+{
+    order.AddParcel(new Parcel(1, "Ноутбук та аксесуари", parsedWeight));
+    order.AddParcel(new Parcel(2, "Документи", 0.5));
+    Console.WriteLine($"Operation: AddParcel(weight = {parsedWeight} kg) + AddParcel(0.5 kg) -> Success!");
+    Console.WriteLine($"Order status: {order.GetStatus()} | Parcels count: {order.Parcels.Count} | Total weight: {order.GetTotalWeight():F1} kg");
+}
+catch (Exception ex)
+{
+    Console.WriteLine($"Unexpected error: {ex.Message}");
+}
 Console.WriteLine();
 
-// 5. Демонстрація Extension Methods та C# 14 Extension Block
-Console.WriteLine("--- 4. Extension Methods та C# 14 Extension Block ---");
-foreach (var ord in new[] { order1, order2 })
+// --- 2. Некоректна операція №1: Від'ємна вага посилки (ArgumentOutOfRangeException) ---
+Console.WriteLine("--- 2. Некоректна операція №1: Від'ємна вага посилки ---");
+Console.WriteLine("Operation: new Parcel(3, \"Тест\", -2.5)");
+try
 {
-    Console.WriteLine($"   • {ord.GetSummary()}");
-    Console.WriteLine($"     IsHeavy(): {ord.IsHeavy()} | HasAssignedCourier (C# 14): {ord.HasAssignedCourier} | Маршрут: {ord.GetRouteLabel()}");
+    var invalidParcel = new Parcel(3, "Тест", -2.5);
+    order.AddParcel(invalidParcel);
 }
+catch (ArgumentOutOfRangeException ex)
+{
+    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
+}
+Console.WriteLine($"State check -> Order status: {order.GetStatus()} | Parcels count: {order.Parcels.Count}");
+Console.WriteLine();
+
+// --- 3. Некоректна операція №2: Порожня адреса (ArgumentException) ---
+Console.WriteLine("--- 3. Некоректна операція №2: Некоректна (порожня) адреса ---");
+Console.WriteLine("Operation: new DeliveryAddress(\"   \", \"Соборності\", \"15\")");
+try
+{
+    var invalidAddress = new DeliveryAddress("   ", "Соборності", "15");
+}
+catch (ArgumentException ex)
+{
+    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
+}
+Console.WriteLine();
+
+// --- 4. Некоректна операція №3: Порушення бізнес-правила макс. ваги (DomainRuleViolationException) ---
+Console.WriteLine("--- 4. Некоректна операція №3: Перевищення ліміту ваги замовлення (> 50 кг) ---");
+Console.WriteLine("Operation: order.AddParcel(new Parcel(4, \"Промисловий генератор\", 48.0))");
+try
+{
+    order.AddParcel(new Parcel(4, "Промисловий генератор", 48.0));
+}
+catch (DomainRuleViolationException ex)
+{
+    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
+}
+Console.WriteLine($"State check -> Order status: {order.GetStatus()} | Parcels count: {order.Parcels.Count} | Total weight: {order.GetTotalWeight():F1} kg");
+Console.WriteLine();
+
+// --- 5. Некоректні операції зі станами замовлення (InvalidOperationException) ---
+Console.WriteLine("--- 5. Некоректні операції зі станами замовлення (InvalidOperationException) ---");
+
+// 5а. Спроба завершити доставку до її старту (подія DeliveryCompleted не повинна виникнути)
+Console.WriteLine("Operation 5a: deliveryManager.CompleteDelivery(order) before StartDelivery()");
+try
+{
+    deliveryManager.CompleteDelivery(order, logger);
+}
+catch (InvalidOperationException ex)
+{
+    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
+}
+Console.WriteLine($"State check -> Order status: {order.GetStatus()} | DeliveryCompleted events fired: {deliveryCompletedEventCount}");
+Console.WriteLine();
+
+// Виконуємо коректний повний цикл: призначення кур'єра -> старт -> завершення
+Console.WriteLine("--- 6. Коректне виконання доставки ---");
+deliveryManager.AssignCourier(order, courier, logger);
+deliveryManager.StartDelivery(order, logger);
+deliveryManager.CompleteDelivery(order, logger);
+Console.WriteLine($"State check -> Order status: {order.GetStatus()} | DeliveryCompleted events fired: {deliveryCompletedEventCount}");
+Console.WriteLine();
+
+// 5б. Спроба скасувати вже завершене замовлення
+Console.WriteLine("--- 7. Некоректна операція №4: Скасування вже завершеної доставки ---");
+Console.WriteLine("Operation: order.Cancel() on Completed order");
+try
+{
+    order.Cancel();
+}
+catch (InvalidOperationException ex)
+{
+    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
+}
+Console.WriteLine($"State check -> Order status: {order.GetStatus()} | Parcels count: {order.Parcels.Count}");
+Console.WriteLine();
+
+// 5в. Спроба призначити кур'єра скасованому замовленню
+Console.WriteLine("--- 8. Некоректна операція №5: Призначення кур'єра скасованому замовленню ---");
+var cancelledOrder = new DeliveryOrder(202, customer, address, new ExpressDelivery());
+cancelledOrder.Cancel();
+Console.WriteLine("Operation: cancelledOrder.AssignCourier(courier)");
+try
+{
+    cancelledOrder.AssignCourier(courier);
+}
+catch (InvalidOperationException ex)
+{
+    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
+}
+Console.WriteLine($"State check -> CancelledOrder status: {cancelledOrder.GetStatus()} | Courier is null: {cancelledOrder.Courier is null}");
