@@ -8,6 +8,7 @@ public class DeliveryOrder
 
     public int Id { get; }
     public Customer Customer { get; }
+    public DeliveryAddress Address { get; }
     public IDeliveryMethod DeliveryMethod { get; }
 
     public Courier? Courier { get; private set; }
@@ -23,10 +24,12 @@ public class DeliveryOrder
     public DeliveryOrder(
         int id,
         Customer customer,
+        DeliveryAddress address,
         IDeliveryMethod deliveryMethod)
     {
         Id = id;
         Customer = customer;
+        Address = address;
         DeliveryMethod = deliveryMethod;
     }
 

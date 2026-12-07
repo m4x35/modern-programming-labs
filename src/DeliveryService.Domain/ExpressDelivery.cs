@@ -6,6 +6,14 @@ public class ExpressDelivery : IDeliveryMethod
 
     public decimal CalculateCost(double totalWeight)
     {
-        return 100m + (decimal)totalWeight * 20m;
+        if (totalWeight <= 0)
+        {
+            throw new ArgumentException("Total weight must be greater than 0.");
+        }
+
+        const decimal baseRate = 100m;
+        const decimal perKgRate = 20m;
+
+        return baseRate + (decimal)totalWeight * perKgRate;
     }
 }
