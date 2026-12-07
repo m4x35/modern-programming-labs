@@ -26,14 +26,20 @@ var courier = new Courier(
     "Владислав Бублій",
     "+380998788767");
 
+var address = new DeliveryAddress(
+    "Полтава",
+    "Соборності",
+    "15",
+    "42");
+
 IDeliveryMethod deliveryMethod = new StandardDelivery();
 
 IDeliveryMethod expressDelivery = new ExpressDelivery();
 
-
 var order = new DeliveryOrder(
     1,
     customer,
+    address,
     deliveryMethod);
 
 order.AddParcel(
@@ -45,6 +51,7 @@ order.AddParcel(
 order.AssignCourier(courier);
 
 Console.WriteLine($"Customer: {customer}");
+Console.WriteLine($"Address: {order.Address}");
 Console.WriteLine($"Delivery method: {deliveryMethod.Name}");
 Console.WriteLine($"Express delivery cost: {expressDelivery.CalculateCost(3)} грн");
 Console.WriteLine($"Parcels: {order.Parcels.Count}");
