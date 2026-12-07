@@ -8,13 +8,12 @@ public class Parcel
 
     public Parcel(int id, string description, double weight)
     {
-        if (weight <= 0)
-        {
-            throw new ArgumentException("Weight must be greater than 0.");
-        }
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(id);
+        ArgumentException.ThrowIfNullOrWhiteSpace(description);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(weight);
 
         Id = id;
-        Description = description;
+        Description = description.Trim();
         Weight = weight;
     }
 
