@@ -1,146 +1,92 @@
-﻿using System.Globalization;
+using System.Text.Json;
 using DeliveryService.Domain;
+using Microsoft.Extensions.Configuration;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
-Console.InputEncoding = System.Text.Encoding.UTF8;
-
 Console.WriteLine("Modern Programming Course");
 Console.WriteLine("Student: Кулик Максим | Group: 401-ТК | Variant: 5 | .NET: 10");
 Console.WriteLine(new string('=', 70));
 
-var customer = new Customer(1, "Кулик Максим", "+380663915108");
-var address = new DeliveryAddress("Полтава", "Соборності", "15", "42");
-var courier = new Courier(1, "Владислав Бублій", "+380998788767");
+string configFile = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+var config = new ConfigurationBuilder()
+    .AddJsonFile(configFile, optional: false)
+    .Build();
 
-var order = new DeliveryOrder(201, customer, address, new StandardDelivery());
+string relativePath = config["Storage:FilePath"]
+    ?? throw new InvalidOperationException("Storage:FilePath is not configured.");
 
-// Відстежуємо, чи спрацювала подія DeliveryCompleted
-int deliveryCompletedEventCount = 0;
-var deliveryManager = new DeliveryServiceManager();
-deliveryManager.DeliveryCompleted += (_, _) => deliveryCompletedEventCount++;
-Action<string> logger = msg => Console.WriteLine($"   [LOG {DateTime.Now:HH:mm:ss}] {msg}");
+bool writeIndented = bool.TryParse(config["Storage:WriteIndented"], out bool parsedIndented) ? parsedIndented : true;
+string reportFilePath = Path.Combine(AppContext.BaseDirectory, relativePath);
 
-// --- 1. Введення даних з консолі через TryParse та коректна операція ---
-Console.WriteLine("--- 1. Введення ваги посилки через double.TryParse (коректна операція) ---");
-Console.Write("Введіть вагу першої посилки в кг (наприклад, 4.5 або натисніть Enter для 4.5): ");
-string? weightInput = Console.ReadLine();
+Console.WriteLine("--- 1. Конфігурація з appsettings.json ---");
+Console.WriteLine($"Storage:FilePath      = {relativePath}");
+Console.WriteLine($"Storage:WriteIndented = {writeIndented}");
+Console.WriteLine($"Повний шлях до файлу  = {reportFilePath}\n");
 
-double parsedWeight;
-if (string.IsNullOrWhiteSpace(weightInput))
-{
-    parsedWeight = 4.5;
-    Console.WriteLine("Використано значення за замовчуванням: 4.5 кг");
-}
-else if (!double.TryParse(weightInput.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out parsedWeight))
-{
-    Console.WriteLine("Error: Invalid number format entered. Defaulting to 4.5 kg.");
-    parsedWeight = 4.5;
-}
+var orders = CreateSampleOrders();
+List<DeliveryReport> reportsToExport = orders.Select(DeliveryReport.FromOrder).ToList();
+var storage = new DeliveryReportStorage(writeIndented);
 
+await storage.SaveReportsAsync(reportFilePath, reportsToExport);
+Console.WriteLine($"--- 2. Експорт звіту в JSON ({reportsToExport.Count} записів збережено) ---");
+Console.WriteLine("Вміст збереженого JSON-файлу:");
+Console.WriteLine(await File.ReadAllTextAsync(reportFilePath));
+Console.WriteLine();
+Console.WriteLine("--- 3. Імпорт звіту з JSON та аналіз ---");
 try
 {
-    order.AddParcel(new Parcel(1, "Ноутбук та аксесуари", parsedWeight));
-    order.AddParcel(new Parcel(2, "Документи", 0.5));
-    Console.WriteLine($"Operation: AddParcel(weight = {parsedWeight} kg) + AddParcel(0.5 kg) -> Success!");
-    Console.WriteLine($"Order status: {order.GetStatus()} | Parcels count: {order.Parcels.Count} | Total weight: {order.GetTotalWeight():F1} kg");
-}
-catch (Exception ex)
-{
-    Console.WriteLine($"Unexpected error: {ex.Message}");
-}
-Console.WriteLine();
+    IReadOnlyList<DeliveryReport> restoredReports = await storage.LoadReportsAsync(reportFilePath);
+    foreach (var r in restoredReports)
+        Console.WriteLine($"   • Доставка #{r.DeliveryId,-3} | Клієнт: {r.CustomerName,-18} | Статус: {r.Status,-11} | Посилок: {r.ParcelsCount} | Вага: {r.TotalWeight,5:F1} кг | Вартість: {r.Cost,6:F2} грн");
 
-// --- 2. Некоректна операція №1: Від'ємна вага посилки (ArgumentOutOfRangeException) ---
-Console.WriteLine("--- 2. Некоректна операція №1: Від'ємна вага посилки ---");
-Console.WriteLine("Operation: new Parcel(3, \"Тест\", -2.5)");
+    int completedCount = restoredReports.Count(r => r.Status == "Completed");
+    Console.WriteLine($"\nПідсумок зі звіту -> Загалом записів: {restoredReports.Count} | Завершених доставок (Completed): {completedCount}\n");
+}
+catch (Exception ex) when (ex is FileNotFoundException or UnauthorizedAccessException or IOException or JsonException)
+{
+    Console.WriteLine($"Помилка читання звіту: {ex.Message}\n");
+}
+
+Console.WriteLine("--- 4. Перевірка обробки помилок файлів та JSON ---");
+try { await storage.LoadReportsAsync(Path.Combine(AppContext.BaseDirectory, "data", "missing.json")); }
+catch (FileNotFoundException ex) { Console.WriteLine($"[Перехоплено FileNotFoundException] {ex.Message}"); }
+
+string brokenJsonPath = Path.Combine(AppContext.BaseDirectory, "data", "broken.json");
 try
 {
-    var invalidParcel = new Parcel(3, "Тест", -2.5);
-    order.AddParcel(invalidParcel);
+    await File.WriteAllTextAsync(brokenJsonPath, "{ invalid json: [1, 2, ");
+    await storage.LoadReportsAsync(brokenJsonPath);
 }
-catch (ArgumentOutOfRangeException ex)
-{
-    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
-}
-Console.WriteLine($"State check -> Order status: {order.GetStatus()} | Parcels count: {order.Parcels.Count}");
-Console.WriteLine();
+catch (JsonException ex) { Console.WriteLine($"[Перехоплено JsonException] Некоректний формат JSON: {ex.Message}"); }
+finally { if (File.Exists(brokenJsonPath)) File.Delete(brokenJsonPath); }
 
-// --- 3. Некоректна операція №2: Порожня адреса (ArgumentException) ---
-Console.WriteLine("--- 3. Некоректна операція №2: Некоректна (порожня) адреса ---");
-Console.WriteLine("Operation: new DeliveryAddress(\"   \", \"Соборності\", \"15\")");
-try
+static List<DeliveryOrder> CreateSampleOrders()
 {
-    var invalidAddress = new DeliveryAddress("   ", "Соборності", "15");
-}
-catch (ArgumentException ex)
-{
-    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
-}
-Console.WriteLine();
+    var c1 = new Customer(1, "Кулик Максим", "+380663915108");
+    var c2 = new Customer(2, "Олена Коваленко", "+380671112233");
+    var c3 = new Customer(3, "Тарас Озьорний", "+380504445566");
+    var c4 = new Customer(4, "Владік Панасенко", "+380937778899");
+    var c5 = new Customer(5, "Жека Березняк", "+380639990011");
+    var k1 = new Courier(1, "Владислав Бублій", "+380998788767");
+    var k2 = new Courier(2, "Ігор Савченко", "+380971234567");
 
-// --- 4. Некоректна операція №3: Порушення бізнес-правила макс. ваги (DomainRuleViolationException) ---
-Console.WriteLine("--- 4. Некоректна операція №3: Перевищення ліміту ваги замовлення (> 50 кг) ---");
-Console.WriteLine("Operation: order.AddParcel(new Parcel(4, \"Промисловий генератор\", 48.0))");
-try
-{
-    order.AddParcel(new Parcel(4, "Промисловий генератор", 48.0));
-}
-catch (DomainRuleViolationException ex)
-{
-    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
-}
-Console.WriteLine($"State check -> Order status: {order.GetStatus()} | Parcels count: {order.Parcels.Count} | Total weight: {order.GetTotalWeight():F1} kg");
-Console.WriteLine();
+    var o1 = new DeliveryOrder(301, c1, new DeliveryAddress("Полтава", "Соборності", "15", "42"), new StandardDelivery());
+    o1.AddParcel(new Parcel(1, "Ноутбук", 2.8)); o1.AddParcel(new Parcel(2, "Рюкзак", 1.2)); o1.AssignCourier(k1); o1.StartDelivery(); o1.CompleteDelivery();
 
-// --- 5. Некоректні операції зі станами замовлення (InvalidOperationException) ---
-Console.WriteLine("--- 5. Некоректні операції зі станами замовлення (InvalidOperationException) ---");
+    var o2 = new DeliveryOrder(302, c2, new DeliveryAddress("Київ", "Хрещатик", "22", "10"), new ExpressDelivery());
+    o2.AddParcel(new Parcel(3, "Документи", 0.5)); o2.AssignCourier(k2); o2.StartDelivery(); o2.CompleteDelivery();
 
-// 5а. Спроба завершити доставку до її старту (подія DeliveryCompleted не повинна виникнути)
-Console.WriteLine("Operation 5a: deliveryManager.CompleteDelivery(order) before StartDelivery()");
-try
-{
-    deliveryManager.CompleteDelivery(order, logger);
-}
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
-}
-Console.WriteLine($"State check -> Order status: {order.GetStatus()} | DeliveryCompleted events fired: {deliveryCompletedEventCount}");
-Console.WriteLine();
+    var o3 = new DeliveryOrder(303, c3, new DeliveryAddress("Харків", "Сумська", "48"), new StandardDelivery());
+    o3.AddParcel(new Parcel(4, "Монітор", 6.4)); o3.AssignCourier(k1); o3.StartDelivery();
 
-// Виконуємо коректний повний цикл: призначення кур'єра -> старт -> завершення
-Console.WriteLine("--- 6. Коректне виконання доставки ---");
-deliveryManager.AssignCourier(order, courier, logger);
-deliveryManager.StartDelivery(order, logger);
-deliveryManager.CompleteDelivery(order, logger);
-Console.WriteLine($"State check -> Order status: {order.GetStatus()} | DeliveryCompleted events fired: {deliveryCompletedEventCount}");
-Console.WriteLine();
+    var o4 = new DeliveryOrder(304, c4, new DeliveryAddress("Львів", "Шевченка", "12", "5"), new ExpressDelivery());
+    o4.AddParcel(new Parcel(5, "Смартфон", 0.4)); o4.AddParcel(new Parcel(6, "Чохол", 0.2));
 
-// 5б. Спроба скасувати вже завершене замовлення
-Console.WriteLine("--- 7. Некоректна операція №4: Скасування вже завершеної доставки ---");
-Console.WriteLine("Operation: order.Cancel() on Completed order");
-try
-{
-    order.Cancel();
-}
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
-}
-Console.WriteLine($"State check -> Order status: {order.GetStatus()} | Parcels count: {order.Parcels.Count}");
-Console.WriteLine();
+    var o5 = new DeliveryOrder(305, c5, new DeliveryAddress("Дніпро", "Яворницького", "77"), new StandardDelivery());
+    o5.AddParcel(new Parcel(7, "Кавоварка", 4.5)); o5.AssignCourier(k2); o5.StartDelivery(); o5.CompleteDelivery();
 
-// 5в. Спроба призначити кур'єра скасованому замовленню
-Console.WriteLine("--- 8. Некоректна операція №5: Призначення кур'єра скасованому замовленню ---");
-var cancelledOrder = new DeliveryOrder(202, customer, address, new ExpressDelivery());
-cancelledOrder.Cancel();
-Console.WriteLine("Operation: cancelledOrder.AssignCourier(courier)");
-try
-{
-    cancelledOrder.AssignCourier(courier);
+    var o6 = new DeliveryOrder(306, c1, new DeliveryAddress("Полтава", "Європейська", "31"), new StandardDelivery());
+    o6.AddParcel(new Parcel(8, "Клавіатура", 1.1)); o6.Cancel();
+
+    return [o1, o2, o3, o4, o5, o6];
 }
-catch (InvalidOperationException ex)
-{
-    Console.WriteLine($"Caught {ex.GetType().Name}: {ex.Message}");
-}
-Console.WriteLine($"State check -> CancelledOrder status: {cancelledOrder.GetStatus()} | Courier is null: {cancelledOrder.Courier is null}");
