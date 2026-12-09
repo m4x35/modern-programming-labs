@@ -3,4 +3,7 @@
     <Project Path="src/DeliveryService.App/DeliveryService.App.csproj" />
     <Project Path="src/DeliveryService.Domain/DeliveryService.Domain.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DeliveryService.Tests/DeliveryService.Tests.csproj" />
+  </Folder>
 </Solution>
